@@ -1,0 +1,456 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedcommondataserviceforapps_largecsv"
+        },
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_office365": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365_largecsv"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "失敗の通知先 (ya_LargeCSVNotifyTo)": {
+          "defaultValue": "-",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_LargeCSVNotifyTo",
+            "description": "確認が止まったことを知らせるメールの宛先。@ を含まない値なら送らない"
+          }
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Button",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "title": "環境の URL",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "description": "対象の環境の URL (例: https://yourorg.crm7.dynamics.com)。末尾の / は付けない",
+                  "x-ms-content-hint": "TEXT"
+                },
+                "text_1": {
+                  "title": "テーブル",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "description": "エンティティセット名 (例: cr5b0_towns)",
+                  "x-ms-content-hint": "TEXT"
+                },
+                "text_2": {
+                  "title": "完了の通知先",
+                  "type": "string",
+                  "x-ms-dynamically-added": true,
+                  "description": "テーブルが空になったら、1 回だけメールを送る宛先。複数なら ; で区切る",
+                  "x-ms-content-hint": "TEXT"
+                },
+                "number": {
+                  "title": "確認の間隔 (分)",
+                  "type": "number",
+                  "x-ms-dynamically-added": true,
+                  "description": "1 以上の整数。空なら 10",
+                  "x-ms-content-hint": "NUMBER"
+                }
+              },
+              "required": [
+                "text",
+                "text_1",
+                "text_2"
+              ]
+            }
+          }
+        }
+      },
+      "actions": {
+        "入力が正しいか": {
+          "type": "If",
+          "expression": {
+            "and": [
+              {
+                "startsWith": [
+                  "@triggerBody()['text']",
+                  "https://"
+                ]
+              },
+              {
+                "not": {
+                  "endsWith": [
+                    "@triggerBody()['text']",
+                    "/"
+                  ]
+                }
+              },
+              {
+                "contains": [
+                  "@triggerBody()['text_2']",
+                  "@"
+                ]
+              }
+            ]
+          },
+          "actions": {},
+          "else": {
+            "actions": {
+              "入力の誤りで終了する": {
+                "type": "Terminate",
+                "inputs": {
+                  "runStatus": "Failed",
+                  "runError": {
+                    "code": "InvalidInput",
+                    "message": "入力を確認してください。「環境の URL」は https:// で始まり、末尾に / を付けません。「完了の通知先」はメールアドレスです。確認は始めていません。"
+                  }
+                },
+                "runAfter": {}
+              }
+            }
+          },
+          "runAfter": {}
+        },
+        "空になったかを初期化する": {
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "空になったか",
+                "type": "boolean",
+                "value": false
+              }
+            ]
+          },
+          "runAfter": {
+            "入力が正しいか": [
+              "Succeeded"
+            ]
+          }
+        },
+        "続けて失敗した回数を初期化する": {
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "続けて失敗した回数",
+                "type": "integer",
+                "value": 0
+              }
+            ]
+          },
+          "runAfter": {
+            "空になったかを初期化する": [
+              "Succeeded"
+            ]
+          }
+        },
+        "知らせたかを初期化する": {
+          "type": "InitializeVariable",
+          "inputs": {
+            "variables": [
+              {
+                "name": "知らせたか",
+                "type": "boolean",
+                "value": false
+              }
+            ]
+          },
+          "runAfter": {
+            "続けて失敗した回数を初期化する": [
+              "Succeeded"
+            ]
+          }
+        },
+        "主な処理": {
+          "type": "Scope",
+          "runAfter": {
+            "知らせたかを初期化する": [
+              "Succeeded"
+            ]
+          },
+          "actions": {
+            "確認の間隔_(分)": {
+              "type": "Compose",
+              "inputs": "@if(empty(string(triggerBody()?['number'])), 10, max(1, int(triggerBody()?['number'])))",
+              "runAfter": {}
+            },
+            "空になるまで繰り返す": {
+              "type": "Until",
+              "expression": "@or(equals(variables('空になったか'), true), greaterOrEquals(variables('続けて失敗した回数'), 3))",
+              "limit": {
+                "count": 5000,
+                "timeout": "P28D"
+              },
+              "actions": {
+                "残っている行を_1_行だけ取得する": {
+                  "type": "OpenApiConnection",
+                  "runAfter": {},
+                  "inputs": {
+                    "host": {
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps",
+                      "operationId": "ListRecordsWithOrganization",
+                      "connectionName": "shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "organization": "@triggerBody()['text']",
+                      "entityName": "@triggerBody()['text_1']",
+                      "$top": 1
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "続けて失敗した回数を戻す": {
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "続けて失敗した回数",
+                    "value": 0
+                  },
+                  "runAfter": {
+                    "残っている行を_1_行だけ取得する": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "空になったかを設定する": {
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "空になったか",
+                    "value": "@empty(outputs('残っている行を_1_行だけ取得する')?['body/value'])"
+                  },
+                  "runAfter": {
+                    "続けて失敗した回数を戻す": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "残っていれば待つ": {
+                  "type": "If",
+                  "expression": {
+                    "equals": [
+                      "@variables('空になったか')",
+                      false
+                    ]
+                  },
+                  "actions": {
+                    "次の確認まで待つ": {
+                      "type": "Wait",
+                      "inputs": {
+                        "interval": {
+                          "count": "@outputs('確認の間隔_(分)')",
+                          "unit": "Minute"
+                        }
+                      },
+                      "runAfter": {}
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  },
+                  "runAfter": {
+                    "空になったかを設定する": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "続けて失敗した回数を増やす": {
+                  "type": "IncrementVariable",
+                  "inputs": {
+                    "name": "続けて失敗した回数",
+                    "value": 1
+                  },
+                  "runAfter": {
+                    "残っている行を_1_行だけ取得する": [
+                      "Failed",
+                      "TimedOut"
+                    ]
+                  }
+                },
+                "3_回目までは待ってやり直す": {
+                  "type": "If",
+                  "expression": {
+                    "less": [
+                      "@variables('続けて失敗した回数')",
+                      3
+                    ]
+                  },
+                  "actions": {
+                    "やり直すまで待つ": {
+                      "type": "Wait",
+                      "inputs": {
+                        "interval": {
+                          "count": "@outputs('確認の間隔_(分)')",
+                          "unit": "Minute"
+                        }
+                      },
+                      "runAfter": {}
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  },
+                  "runAfter": {
+                    "続けて失敗した回数を増やす": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              },
+              "runAfter": {
+                "確認の間隔_(分)": [
+                  "Succeeded"
+                ]
+              }
+            },
+            "空になっていれば知らせる": {
+              "type": "If",
+              "expression": {
+                "equals": [
+                  "@variables('空になったか')",
+                  true
+                ]
+              },
+              "actions": {
+                "完了をメールで知らせる": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+                      "operationId": "SendEmailV2",
+                      "connectionName": "shared_office365"
+                    },
+                    "parameters": {
+                      "emailMessage/To": "@triggerBody()['text_2']",
+                      "emailMessage/Subject": "削除が完了しました: @{triggerBody()['text_1']}",
+                      "emailMessage/Body": "<p>テーブル「@{triggerBody()['text_1']}」の行が 0 件になりました。</p><p>確認した時刻: @{convertTimeZone(utcNow(), 'UTC', 'Tokyo Standard Time', 'yyyy-MM-dd HH:mm')}</p><p><a href=\"@{concat('https://make.powerautomate.com/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['name'], '/runs/', workflow()?['run']?['name'])}\">実行の履歴を開く</a></p>",
+                      "emailMessage/Importance": "Normal"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  },
+                  "runAfter": {}
+                },
+                "知らせたことを記録する": {
+                  "type": "SetVariable",
+                  "inputs": {
+                    "name": "知らせたか",
+                    "value": true
+                  },
+                  "runAfter": {
+                    "完了をメールで知らせる": [
+                      "Succeeded"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              },
+              "runAfter": {
+                "空になるまで繰り返す": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              }
+            }
+          }
+        },
+        "知らせていなければ失敗を知らせる": {
+          "type": "If",
+          "expression": {
+            "equals": [
+              "@variables('知らせたか')",
+              false
+            ]
+          },
+          "actions": {
+            "通知先があるか": {
+              "type": "If",
+              "expression": {
+                "contains": [
+                  "@parameters('失敗の通知先 (ya_LargeCSVNotifyTo)')",
+                  "@"
+                ]
+              },
+              "actions": {
+                "失敗をメールで知らせる": {
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365",
+                      "operationId": "SendEmailV2",
+                      "connectionName": "shared_office365"
+                    },
+                    "parameters": {
+                      "emailMessage/To": "@parameters('失敗の通知先 (ya_LargeCSVNotifyTo)')",
+                      "emailMessage/Subject": "削除の確認が止まりました: @{triggerBody()['text_1']}",
+                      "emailMessage/Body": "<p>テーブル「@{triggerBody()['text_1']}」が空になったことを確かめられないまま、確認を終えました。環境の URL とテーブルの名前、接続、削除のジョブの状態を確認してください。</p><p><a href=\"@{concat('https://make.powerautomate.com/environments/', workflow()?['tags']?['environmentName'], '/flows/', workflow()?['name'], '/runs/', workflow()?['run']?['name'])}\">実行の履歴を開く</a></p>",
+                      "emailMessage/Importance": "Normal"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  },
+                  "runAfter": {}
+                }
+              },
+              "else": {
+                "actions": {}
+              },
+              "runAfter": {}
+            },
+            "失敗として終了する": {
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "code": "NotConfirmed",
+                  "message": "テーブルが空になったことを確かめられないまま終わりました。確認が続けて 3 回失敗したか、確認の期限 (28 日か 5,000 回) に達したか、完了のメールを送れませんでした。"
+                }
+              },
+              "runAfter": {
+                "通知先があるか": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut"
+                ]
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          },
+          "runAfter": {
+            "主な処理": [
+              "Succeeded",
+              "Failed",
+              "Skipped",
+              "TimedOut"
+            ]
+          }
+        }
+      }
+    },
+    "templateName": null
+  },
+  "schemaVersion": "1.0.0.0"
+}
